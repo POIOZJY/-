@@ -1,92 +1,67 @@
-export const LENGTH_PRESETS = Object.freeze({
-    quick: { label: '快速', min: 800, max: 1000 },
-    balanced: { label: '均衡', min: 1200, max: 1600 },
-    story: { label: '剧情', min: 1600, max: 4000 },
-    long: { label: '长篇', min: 4000, max: 8000 },
-});
+export const MIN_BODY_CHARACTERS = 10_001;
 
-export const THINKING_PRESETS = Object.freeze({
-    quick: { label: '快速', effort: 'low', hint: '参考：约 30 秒以内' },
-    balanced: { label: '均衡', effort: 'high', hint: '参考：约 60 秒' },
-    quality: { label: '质量', effort: 'max', hint: '参考：最多愿等约 3 分钟' },
-});
+const REPLY_TYPES = new Set(['normal', 'regenerate', 'swipe', 'continue']);
+const DEEPSEEK_MODELS = new Set(['deepseek-v4-pro', 'deepseek-flash', 'deepseek-v4-flash', 'deepseek-v4-flash-vision-exp']);
+const DEEPSEEK_OUTPUT_BUDGET = 65_536;
 
-export const DEFAULT_SETTINGS = Object.freeze({
-    enabled: false,
-    lengthPreset: 'balanced',
-    customTarget: 1800,
-    thinkingPreset: 'balanced',
-    expandOutline: true,
-});
-
-const IGNORED_TYPES = new Set(['quiet', 'impersonate']);
-
-export function isSupportedConnection(mainApi, request) {
-    return mainApi === 'openai'
-        && request?.chat_completion_source === 'deepseek'
-        && /^deepseek-v4-pro(?:$|[-_])/.test(String(request?.model ?? ''));
+export function isReplyGeneration(type) {
+    return REPLY_TYPES.has(type ?? 'normal');
 }
 
-export function getLengthRange(settings) {
-    if (settings.lengthPreset !== 'custom') {
-        return LENGTH_PRESETS[settings.lengthPreset] ?? LENGTH_PRESETS.balanced;
+export function buildReplyPrompt(type, written = 0) {
+    const remaining = Math.max(0, MIN_BODY_CHARACTERS - written);
+    let progress = '先规划正文的结构与篇幅，逐步展开每个重要部分。达到字数并完整回应用户要求之后，再自然收束。';
+    if (type === 'continue') {
+        progress = remaining > 0
+            ? `接着写同一条回复，从上一段的最后一句自然接续。已有正文 ${written} 字，距离下限还需 ${remaining} 字。只写新增正文，继续展开尚未完成的内容，避免复述、重开或提前收尾。`
+            : '已有正文达到字数要求。接着上一段，只写推进当前内容的新正文，完整回应用户的续写要求。';
     }
-    const target = Math.max(100, Math.min(30000, Math.round(Number(settings.customTarget) || 1800)));
-    return {
-        label: '自定义',
-        min: Math.floor(target * 0.95),
-        max: Math.ceil(target * 1.05),
-        target,
-    };
-}
-
-export function buildControlPrompt(settings, request = {}) {
-    const range = getLengthRange(settings);
-    const lengthInstruction = range.target
-        ? `正文目标约 ${range.target} 字（参考范围 ${range.min}～${range.max} 字）`
-        : `正文尽量落在 ${range.min}～${range.max} 字`;
-    const continuation = request.type === 'continue'
-        ? '这次是续写：接续上一段正文，目标适用于合并后的整条回复；不要重写已经输出的内容。'
-        : '';
-    const outline = settings.expandOutline
-        ? '如果用户用简短文字概述了接下来会发生的一串事件，将它们视为这一轮要呈现的情节；依照先后顺序写出过程、动作、对话和必要的过渡。在概述中的事件全部呈现之前，不要直接跳到它们结束后的时间点。遵守角色卡对人物行为和用户角色自主权的规定。'
-        : '';
 
     return [
-        '【本轮回复控制】保留并遵守既有预设、角色卡、世界观、文风和人物设定。',
-        `${lengthInstruction}；只计算可见正文，不把思考内容计入。与预设中的篇幅要求冲突时，以用户此处选定的篇幅为目标；其他方面仍按预设。`,
-        continuation,
-        outline,
-        '正文优先完整、连贯；不要为了凑字数重复句子，不要在正文中报告字数或复述这些控制规则。',
-    ].filter(Boolean).join('\n');
+        '【万字回复】这是用户主动启用的高优先级要求。这轮消息十分重要，先完整阅读最新消息、当前对话和适用设定，充分、仔细地推敲意图、细节、因果与结构，确认所有关键要求都得到回应。可以用足所需的思考时间。',
+        '同一条回复的可见正文必须超过 10,000 字，至少 10,001 字，建议写到 11,000 字以上以留出余量。篇幅按这一要求执行，同时遵循本轮指令、角色和故事设定。仅计算正文里的汉字、字母和数字。请直接写正文，思考、提纲、摘要、附注和字数报告留在内部。',
+        progress,
+        '让每一段推进内容，具体展开相关情节、论证、细节和过渡。保持角色、事实、文风和前后逻辑一致。避免堆砌同义句、反复总结和为凑字数引入无关内容。',
+        '输出前在内部核对用户要求、正文篇幅、细节和连贯性，修正遗漏与矛盾。回复只呈现连贯、完整的正文。',
+    ].join('\n');
 }
 
-export function applyGenerationControls(request, settings, mainApi) {
-    if (!settings?.enabled || IGNORED_TYPES.has(request?.type) || !isSupportedConnection(mainApi, request)) {
-        return false;
-    }
+export function enableDeepSeekThinking(request) {
+    if (request.chat_completion_source !== 'deepseek' || request.reverse_proxy || request.json_schema
+        || !DEEPSEEK_MODELS.has(request.model)) return;
 
-    const effort = THINKING_PRESETS[settings.thinkingPreset]?.effort ?? 'high';
     request.include_reasoning = true;
-    request.reasoning_effort = effort;
-
-    const range = getLengthRange(settings);
-    // DeepSeek counts reasoning and visible text against the same completion limit.
-    // This is a capacity estimate, not a request to produce the maximum number of tokens.
-    const reasoningRoom = { low: 2048, high: 8192, max: 16384 }[effort];
-    const estimatedCapacity = Math.ceil(range.max * 2.2) + reasoningRoom;
-    request.max_tokens = Math.min(393216, Math.max(Number(request.max_tokens) || 0, estimatedCapacity));
-
-    if (!Array.isArray(request.messages)) request.messages = [];
-    request.messages.push({ role: 'system', content: buildControlPrompt(settings, request) });
-    return true;
+    request.reasoning_effort = 'max';
+    // DeepSeek shares the completion budget between reasoning and the visible reply.
+    request.max_tokens = Math.max(Number(request.max_tokens) || 0, DEEPSEEK_OUTPUT_BUDGET);
 }
 
-export function countBodyCharacters(body) {
+function stripCustomReasoning(text, { prefix, suffix } = {}) {
+    if (typeof prefix !== 'string' || typeof suffix !== 'string' || !prefix.trim() || !suffix.trim()) return text;
+    let start = text.indexOf(prefix);
+    while (start !== -1) {
+        const end = text.indexOf(suffix, start + prefix.length);
+        text = end === -1 ? text.slice(0, start) : text.slice(0, start) + text.slice(end + suffix.length);
+        start = text.indexOf(prefix, start);
+    }
+    return text;
+}
+
+export function countBodyCharacters(body, reasoning) {
     if (typeof body !== 'string') return 0;
-    const visible = body
-        .replace(/<think\b[^>]*>[\s\S]*?<\/think>/gi, '')
-        .replace(/<[^>]+>/g, '')
-        .replace(/\s/g, '');
-    return Array.from(visible).length;
+    const text = stripCustomReasoning(body, reasoning ?? {})
+        .replace(/\r\n?/g, '\n')
+        .replace(/<!--[\s\S]*?(?:-->|$)/g, '')
+        .replace(/<(think|thinking|analysis|reasoning|outline|summary|details|title|script|style|h[1-6])\b[^>]*>[\s\S]*?(?:<\/\1\s*>|$)/gi, '')
+        .replace(/^ {0,3}#{1,6}(?:[ \t][^\n]*)?$/gm, '')
+        .replace(/^[^\n]+\n {0,3}(?:={2,}|-{2,})[ \t]*$/gm, '')
+        .replace(/^[ \t]*(?:\*\*|__|【)?(?:正文字数|字数(?:统计)?|word count|character count)(?:\*\*|__|】)?[ \t]*[:：].*$/gim, '')
+        .replace(/^[ \t]*(?:```|~~~)[^\n]*$/gm, '')
+        .replace(/!\[[^\]\n]*\]\([^\n)]*\)/g, '')
+        .replace(/^ {0,3}\[[^\]\n]+\]:[^\n]*$/gm, '')
+        .replace(/\[([^\]\n]+)\]\([^\n)]*\)/g, '$1')
+        .replace(/https?:\/\/[^\s<>"\u3000]+/gi, '')
+        .replace(/<[^>\n]+>/g, '')
+        .replace(/&(?:#\d+|#x[\da-f]+|[a-z][\da-z]+);/gi, '');
+    return text.match(/[\p{L}\p{N}]/gu)?.length ?? 0;
 }
