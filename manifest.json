@@ -1,10 +1,10 @@
 {
-  "display_name": "万字回复",
+  "display_name": "深度回复",
   "loading_order": 100,
   "js": "index.js",
   "css": "style.css",
   "author": "POIOZJY",
-  "version": "2.0.0",
+  "version": "3.0.0",
   "minimum_client_version": "1.18.0",
   "homePage": "https://github.com/POIOZJY/-",
   "generate_interceptor": "poiozjyLongReplyPrompt"
