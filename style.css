@@ -1,27 +1,56 @@
 #poiozjy-reply-control-toggle {
     order: 4;
+    display: grid;
+    place-items: center;
+    box-sizing: border-box;
     flex: 0 0 var(--bottomFormBlockSize, 2.25rem);
     width: var(--bottomFormBlockSize, 2.25rem);
     height: var(--bottomFormBlockSize, 2.25rem);
-    display: grid;
-    place-items: center;
     padding: 0;
+    margin: 0;
     border: 0;
-    border-radius: .4rem;
+    border-radius: 30%;
     background: transparent;
     color: var(--SmartThemeBodyColor, #ddd);
     cursor: pointer;
-    opacity: .7;
+    opacity: .72;
     font-size: inherit;
+    transition: opacity 150ms ease, color 150ms ease, background-color 150ms ease;
 }
 
-#poiozjy-reply-control-toggle:hover,
-#poiozjy-reply-control-toggle:focus-visible {
+#poiozjy-reply-control-toggle svg {
+    width: var(--bottomFormIconSize, 1.8rem);
+    height: var(--bottomFormIconSize, 1.8rem);
+    pointer-events: none;
+}
+
+#poiozjy-reply-control-toggle .plume {
+    fill: currentColor;
+    fill-opacity: 0;
+    transition: fill-opacity 150ms ease;
+}
+
+#poiozjy-reply-control-toggle:is(:hover, :focus-visible, [aria-pressed="true"]) {
     opacity: 1;
+}
+
+#poiozjy-reply-control-toggle:focus-visible {
+    outline: 2px solid currentColor;
+    outline-offset: -2px;
 }
 
 #poiozjy-reply-control-toggle[aria-pressed="true"] {
     color: var(--SmartThemeQuoteColor, #9bddac);
-    box-shadow: inset 0 0 0 1px currentColor;
-    opacity: 1;
+    background-color: color-mix(in srgb, currentColor 12%, transparent);
+}
+
+#poiozjy-reply-control-toggle[aria-pressed="true"] .plume {
+    fill-opacity: .4;
+}
+
+@media (prefers-reduced-motion: reduce) {
+    #poiozjy-reply-control-toggle,
+    #poiozjy-reply-control-toggle .plume {
+        transition: none;
+    }
 }
